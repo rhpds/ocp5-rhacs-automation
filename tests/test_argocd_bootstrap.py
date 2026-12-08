@@ -105,6 +105,57 @@ class BootstrapRecoveryTests(unittest.TestCase):
         s['apps'] = [app('test-' + str(i), 'Error', 'OutOfSync') for i in range(10)]
         self.assertEqual(len(self.state(s)['recover']), 3)
 
+    def test_degraded_streak_does_not_delete_before_the_threshold(self):
+        s = snapshot()
+        s['apps'][0] = app('cluster-observability', 'Succeeded', 'Synced', 'Degraded')
+        s['degraded_streaks'] = {'cluster-observability': 28}
+        s['recreate_after'] = 30
+        out = self.state(s)
+        self.assertEqual(out['degraded_streaks']['cluster-observability'], 29)
+        self.assertEqual(out['recreate'], [])
+        self.assertEqual(len(out['recover']), 1)
+
+    def test_thirty_degraded_polls_delete_the_child_once(self):
+        s = snapshot()
+        s['apps'][0] = app('web-terminal', 'Succeeded', 'Synced', 'Degraded')
+        s['degraded_streaks'] = {'web-terminal': 29}
+        s['recreate_after'] = 30
+        out = self.state(s)
+        self.assertEqual(out['recreate'], [{'name': 'web-terminal', 'resource_version': '123'}])
+        self.assertEqual(out['recover'], [])
+        s['recreates'] = {'web-terminal': {'count': 1, 'last_poll': 30}}
+        s['degraded_streaks'] = {'web-terminal': 29}
+        self.assertEqual(self.state(s)['recreate'], [])
+
+    def test_parent_and_active_or_terminating_apps_are_not_deleted(self):
+        s = snapshot()
+        s['parent'] = app('app-of-apps', 'Succeeded', 'Synced', 'Degraded')
+        s['degraded_streaks'] = {'app-of-apps': 40}
+        s['recreate_after'] = 30
+        self.assertEqual(self.state(s)['recreate'], [])
+        s['parent'] = app('app-of-apps')
+        deleting = app('web-terminal', 'Succeeded', 'Synced', 'Degraded')
+        deleting['metadata']['deletionTimestamp'] = '2026-12-08T00:00:00Z'
+        s['apps'] = [deleting]
+        s['degraded_streaks'] = {'web-terminal': 40}
+        out = self.state(s)
+        self.assertEqual(out['recreate'], [])
+        self.assertNotIn('web-terminal', out['degraded_streaks'])
+        running = app('web-terminal', 'Running', 'OutOfSync', 'Degraded')
+        running['operation'] = {'sync': {}}
+        s['apps'] = [running]
+        self.assertEqual(self.state(s)['recreate'], [])
+
+    def test_recreate_waits_for_platform_stability_and_stays_bounded(self):
+        s = snapshot()
+        s['apps'] = [app('test-' + str(i), 'Succeeded', 'Synced', 'Degraded') for i in range(5)]
+        s['degraded_streaks'] = {'test-' + str(i): 30 for i in range(5)}
+        s['recreate_after'] = 30
+        s['platform_stable'] = False
+        self.assertEqual(self.state(s)['recreate'], [])
+        s['platform_stable'] = True
+        self.assertEqual(len(self.state(s)['recreate']), 3)
+
 
 if __name__ == '__main__':
     unittest.main()

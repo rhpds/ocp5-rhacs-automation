@@ -8,6 +8,8 @@
       - ocp5_rhacs_wait_for_apps_ready_samples | int > 0
       - ocp5_rhacs_bootstrap_recovery_limit | int >= 0
       - ocp5_rhacs_bootstrap_recovery_cooldown_polls | int >= 1
+      - ocp5_rhacs_bootstrap_recreate_after_polls | int >= 1
+      - ocp5_rhacs_bootstrap_recreate_limit | int >= 0
 
 - name: Initialize bounded ArgoCD bootstrap recovery
   ansible.builtin.set_fact:
@@ -15,6 +17,8 @@
     r_bootstrap_deadline: >-
       {{ lookup('pipe', 'date +%s') | int + ocp5_rhacs_wait_for_apps_timeout | int }}
     r_bootstrap_recoveries: {}
+    r_bootstrap_recreates: {}
+    r_bootstrap_degraded_streaks: {}
     r_bootstrap_ready_samples: 0
     r_bootstrap_platform_samples: 0
     r_bootstrap_state:
@@ -40,6 +44,7 @@
       Parent ready: {{ r_bootstrap_state.parent_ready }}.
       Pending applications: {{ r_bootstrap_state.pending }}.
       Recovery attempts: {{ r_bootstrap_recoveries }}.
+      Recreate attempts: {{ r_bootstrap_recreates }}.
     success_msg: All watched Applications and app-of-apps finished Synced and Healthy.
   register: r_bootstrap_assertion
   ignore_errors: "{{ ocp5_rhacs_wait_for_apps_ignore_errors }}"

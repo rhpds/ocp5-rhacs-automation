@@ -35,9 +35,14 @@ def bootstrap_state(snapshot):
     poll = int(snapshot.get("poll", 0))
     limit = int(snapshot.get("max_recovery", 3))
     cooldown = int(snapshot.get("cooldown", 5))
-    pending, recovery = [], []
+    recreate_after = int(snapshot.get("recreate_after", 30))
+    recreate_limit = int(snapshot.get("max_recreate", 1))
+    recreates = snapshot.get("recreates", {})
+    previous_streaks = snapshot.get("degraded_streaks", {})
+    pending, recovery, recreate, streaks = [], [], [], {}
     stable = api_ok and platform_ready(snapshot.get("pools", []), snapshot.get("pods", []))
     parent = snapshot.get("parent", {})
+    parent_name = (parent.get("metadata") or {}).get("name", "")
     evaluated = apps + ([parent] if parent and parent not in apps else [])
     for app in evaluated:
         if app_ready(app):
@@ -48,12 +53,28 @@ def bootstrap_state(snapshot):
         health = status.get("health", {}).get("status", "Unknown")
         sync = status.get("sync", {}).get("status", "Unknown")
         pending.append({"name": name, "sync": sync, "health": health, "operation": phase or "None"})
+        # A foreground delete is already in progress. Leave it for app-of-apps.
+        if meta.get("deletionTimestamp"):
+            continue
+        idle = not app.get("operation") and phase not in ("Running", "Terminating")
+        if health == "Degraded" and idle:
+            streaks[name] = int(previous_streaks.get(name, 0)) + 1
+        previous_recreate = recreates.get(name, {})
+        # Delete a child that stayed degraded. The parent sync recreates it.
+        # Never delete the parent: that removes every child Application.
+        if (stable and snapshot.get("platform_stable", False) and idle
+                and health == "Degraded" and name != parent_name
+                and streaks.get(name, 0) >= recreate_after
+                and int(previous_recreate.get("count", 0)) < recreate_limit
+                and meta.get("resourceVersion")):
+            recreate.append({"name": name, "resource_version": meta["resourceVersion"]})
+            continue
         previous = counts.get(name, {})
         terminal = (phase in ("Failed", "Error") or health == "Degraded"
                     or (phase == "Succeeded" and sync == "OutOfSync"))
         # Do not cancel active work or retry healthy, still-starting workloads.
         if (stable and snapshot.get("platform_stable", False) and terminal
-                and not app.get("operation") and phase not in ("Running", "Terminating")
+                and idle
                 and int(previous.get("count", 0)) < limit
                 and poll - int(previous.get("last_poll", -cooldown)) >= cooldown
                 and (status.get("sync", {}).get("revision") or status.get("sync", {}).get("revisions"))
@@ -69,7 +90,8 @@ def bootstrap_state(snapshot):
     return {"ready": bool(stable and snapshot.get("platform_stable", False)
                           and apps and not pending and parent_ready),
             "platform_ready": bool(stable), "pending": pending,
-            "parent_ready": parent_ready, "recover": recovery[:3]}
+            "parent_ready": parent_ready, "recover": recovery[:3],
+            "recreate": recreate[:3], "degraded_streaks": streaks}
 
 
 class FilterModule:

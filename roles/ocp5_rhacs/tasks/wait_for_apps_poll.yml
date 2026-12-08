@@ -34,11 +34,17 @@
       pods: "{{ r_bootstrap_reads.results[3].resources | default([]) }}"
       api_ok: "{{ r_bootstrap_reads.results | selectattr('resources', 'defined') | list | length == 4 }}"
       counts: "{{ r_bootstrap_recoveries }}"
+      recreates: "{{ r_bootstrap_recreates }}"
+      degraded_streaks: "{{ r_bootstrap_degraded_streaks }}"
       poll: "{{ r_bootstrap_poll }}"
       max_recovery: >-
         {{ ocp5_rhacs_bootstrap_recovery_limit | int
            if ocp5_rhacs_bootstrap_recovery_enabled | bool else 0 }}
       cooldown: "{{ ocp5_rhacs_bootstrap_recovery_cooldown_polls }}"
+      max_recreate: >-
+        {{ ocp5_rhacs_bootstrap_recreate_limit | int
+           if ocp5_rhacs_bootstrap_recreate_enabled | bool else 0 }}
+      recreate_after: "{{ ocp5_rhacs_bootstrap_recreate_after_polls }}"
       platform_stable: "{{ r_bootstrap_platform_samples | int >= 2 }}"
   no_log: true
 
@@ -46,6 +52,10 @@
   ansible.builtin.set_fact:
     r_bootstrap_state: "{{ r_bootstrap_snapshot | rhdp.workshop.ocp5_rhacs_bootstrap_state }}"
   no_log: true
+
+- name: Remember how long each Application has stayed degraded
+  ansible.builtin.set_fact:
+    r_bootstrap_degraded_streaks: "{{ r_bootstrap_state.degraded_streaks | default({}) }}"
 
 - name: Track consecutive ready samples
   ansible.builtin.set_fact:
@@ -100,6 +110,33 @@
     - item.result.kind | default('') == 'Application'
   no_log: true
 
+- name: Delete child Applications that stayed degraded so app-of-apps can recreate them
+  kubernetes.core.k8s:
+    state: absent
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: "{{ item.name }}"
+    namespace: openshift-gitops
+    wait: false
+  loop: "{{ r_bootstrap_state.recreate | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: r_bootstrap_recreate_apply
+  failed_when: false
+
+- name: Count only accepted Application recreates
+  ansible.builtin.set_fact:
+    r_bootstrap_recreates: >-
+      {{ r_bootstrap_recreates | combine({item.item.name: {
+           'count': (r_bootstrap_recreates.get(item.item.name, {}).get('count', 0) | int) + 1,
+           'last_poll': r_bootstrap_poll | int}}) }}
+    r_bootstrap_degraded_streaks: >-
+      {{ r_bootstrap_degraded_streaks | combine({item.item.name: 0}) }}
+  loop: "{{ r_bootstrap_recreate_apply.results | default([]) }}"
+  when:
+    - item.changed | default(false) | bool
+  no_log: true
+
 - name: Set final bootstrap readiness
   ansible.builtin.set_fact:
     r_argocd_bootstrap_ready: >-
@@ -113,7 +150,9 @@
       ready: "{{ r_argocd_bootstrap_ready }}"
       parent_ready: "{{ r_bootstrap_state.parent_ready }}"
       pending: "{{ r_bootstrap_state.pending }}"
+      degraded_polls: "{{ r_bootstrap_degraded_streaks }}"
       recovery_attempts: "{{ r_bootstrap_recoveries }}"
+      recreate_attempts: "{{ r_bootstrap_recreates }}"
 
 - name: Pause before the next bootstrap check
   ansible.builtin.pause:
