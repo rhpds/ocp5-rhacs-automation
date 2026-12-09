@@ -52,24 +52,30 @@ def bootstrap_state(snapshot):
         phase = status.get("operationState", {}).get("phase")
         health = status.get("health", {}).get("status", "Unknown")
         sync = status.get("sync", {}).get("status", "Unknown")
-        pending.append({"name": name, "sync": sync, "health": health, "operation": phase or "None"})
+        entry = {"name": name, "sync": sync, "health": health, "operation": phase or "None"}
+        message = " ".join(((status.get("operationState") or {}).get("message") or "").split())
+        if message:
+            entry["message"] = message[:200]
+        pending.append(entry)
         # A foreground delete is already in progress. Leave it for app-of-apps.
         if meta.get("deletionTimestamp"):
             continue
         idle = not app.get("operation") and phase not in ("Running", "Terminating")
         if health == "Degraded" and idle:
             streaks[name] = int(previous_streaks.get(name, 0)) + 1
+        previous = counts.get(name, {})
         previous_recreate = recreates.get(name, {})
-        # Delete a child that stayed degraded. The parent sync recreates it.
-        # Never delete the parent: that removes every child Application.
+        retries_spent = int(previous.get("count", 0)) >= limit
+        # Delete a child that stayed degraded, or one whose sync retries are
+        # already used up. Waiting out the long streak after the last retry
+        # leaves no time to install the replacement. Never delete the parent.
         if (stable and snapshot.get("platform_stable", False) and idle
                 and health == "Degraded" and name != parent_name
-                and streaks.get(name, 0) >= recreate_after
+                and (streaks.get(name, 0) >= recreate_after or retries_spent)
                 and int(previous_recreate.get("count", 0)) < recreate_limit
                 and meta.get("resourceVersion")):
             recreate.append({"name": name, "resource_version": meta["resourceVersion"]})
             continue
-        previous = counts.get(name, {})
         terminal = (phase in ("Failed", "Error") or health == "Degraded"
                     or (phase == "Succeeded" and sync == "OutOfSync"))
         # Do not cancel active work or retry healthy, still-starting workloads.

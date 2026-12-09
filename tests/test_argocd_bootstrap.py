@@ -115,6 +115,24 @@ class BootstrapRecoveryTests(unittest.TestCase):
         self.assertEqual(out['recreate'], [])
         self.assertEqual(len(out['recover']), 1)
 
+    def test_exhausted_sync_retries_recreate_a_degraded_child_immediately(self):
+        s = snapshot()
+        s['apps'][0] = app('quay', 'Failed', 'OutOfSync', 'Degraded')
+        s['counts'] = {'quay': {'count': 3, 'last_poll': 21}}
+        s['poll'] = 22
+        s['degraded_streaks'] = {'quay': 2}
+        s['recreate_after'] = 30
+        out = self.state(s)
+        self.assertEqual(out['recreate'], [{'name': 'quay', 'resource_version': '123'}])
+        self.assertEqual(out['recover'], [])
+
+    def test_operation_message_is_kept_short_on_the_pending_row(self):
+        s = snapshot()
+        s['apps'][0] = app('quay', 'Failed', 'OutOfSync', 'Degraded')
+        s['apps'][0]['status']['operationState']['message'] = "one or more objects failed to apply"
+        out = self.state(s)
+        self.assertEqual(out['pending'][0]['message'], "one or more objects failed to apply")
+
     def test_thirty_degraded_polls_delete_the_child_once(self):
         s = snapshot()
         s['apps'][0] = app('web-terminal', 'Succeeded', 'Synced', 'Degraded')

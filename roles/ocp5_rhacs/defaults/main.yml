@@ -5,8 +5,10 @@
 
 ocp5_rhacs_wait_for_apps_ignore_errors: false
 # Bound the provisioning wait and recovery; do not permanently retry broken Git.
-ocp5_rhacs_wait_for_apps_timeout: 3600
-ocp5_rhacs_wait_for_apps_attempts: 60
+# 60 polls was the whole budget. A child that burns its sync retries and is
+# then recreated (Quay, in particular) still has to install inside what is left.
+ocp5_rhacs_wait_for_apps_timeout: 5400
+ocp5_rhacs_wait_for_apps_attempts: 90
 ocp5_rhacs_wait_for_apps_delay: 60
 ocp5_rhacs_wait_for_apps_ready_samples: 2
 ocp5_rhacs_bootstrap_recovery_enabled: true
@@ -14,6 +16,8 @@ ocp5_rhacs_bootstrap_recovery_limit: 3
 ocp5_rhacs_bootstrap_recovery_cooldown_polls: 5
 # A sync retry does not repair an operand that is already Synced and Degraded.
 # After this many consecutive degraded polls, delete the child Application once.
+# A child that has already used its sync retries is deleted on the next degraded
+# poll instead, so the replacement still has time to install.
 # Its foreground finalizer removes the stuck objects, and app-of-apps recreates it.
 ocp5_rhacs_bootstrap_recreate_enabled: true
 ocp5_rhacs_bootstrap_recreate_after_polls: 30
