@@ -65,7 +65,11 @@ def bootstrap_state(snapshot):
             streaks[name] = int(previous_streaks.get(name, 0)) + 1
         previous = counts.get(name, {})
         previous_recreate = recreates.get(name, {})
-        retries_spent = int(previous.get("count", 0)) >= limit
+        # A missing CRD fails the apply while the operator is still installing.
+        # Keep syncing those for the rest of the budget. Three retries then a
+        # long wait left Central and UIPlugin unapplied after the CRD appeared.
+        missing_kind = ("no matches for kind" in message or "resource mapping not found" in message)
+        retries_spent = int(previous.get("count", 0)) >= limit and not missing_kind
         # Delete a child that stayed degraded, or one whose sync retries are
         # already used up. Waiting out the long streak after the last retry
         # leaves no time to install the replacement. Never delete the parent.
@@ -81,7 +85,7 @@ def bootstrap_state(snapshot):
         # Do not cancel active work or retry healthy, still-starting workloads.
         if (stable and snapshot.get("platform_stable", False) and terminal
                 and idle
-                and int(previous.get("count", 0)) < limit
+                and (int(previous.get("count", 0)) < limit or missing_kind)
                 and poll - int(previous.get("last_poll", -cooldown)) >= cooldown
                 and (status.get("sync", {}).get("revision") or status.get("sync", {}).get("revisions"))
                 and meta.get("resourceVersion")):

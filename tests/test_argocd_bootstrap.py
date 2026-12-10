@@ -115,6 +115,17 @@ class BootstrapRecoveryTests(unittest.TestCase):
         self.assertEqual(out['recreate'], [])
         self.assertEqual(len(out['recover']), 1)
 
+    def test_missing_crd_keeps_syncing_after_the_retry_budget(self):
+        s = snapshot()
+        s['apps'][0] = app('rhacs-operator', 'Failed', 'OutOfSync', 'Healthy')
+        s['apps'][0]['status']['operationState']['message'] = (
+            'resource mapping not found: no matches for kind "Central" in version "platform.stackrox.io/v1alpha1"')
+        s['counts'] = {'rhacs-operator': {'count': 3, 'last_poll': 23}}
+        s['poll'] = 29
+        out = self.state(s)
+        self.assertEqual(out['recover'][0]['name'], 'rhacs-operator')
+        self.assertEqual(out['recreate'], [])
+
     def test_exhausted_sync_retries_recreate_a_degraded_child_immediately(self):
         s = snapshot()
         s['apps'][0] = app('quay', 'Failed', 'OutOfSync', 'Degraded')
